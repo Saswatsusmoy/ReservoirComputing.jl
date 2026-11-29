@@ -164,6 +164,12 @@ end
 
 (c::ReservoirChain)(x, ps, st::NamedTuple) = applychain(c.layers, x, ps, st)
 
+@inline __first_reservoir_layer(layer) = layer
+
+@inline function __first_reservoir_layer(chain::ReservoirChain)
+    return isempty(chain.layers) ? chain : __first_reservoir_layer(first(chain.layers))
+end
+
 @generated function applychain(
         layers::NamedTuple{fields}, x, ps, st::NamedTuple{fields}
     ) where {fields}

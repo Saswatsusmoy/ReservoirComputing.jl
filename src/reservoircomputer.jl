@@ -136,7 +136,9 @@ end
 @inline function __driving_input(
         rc, inp::Tuple{<:AbstractArray, <:AbstractArray}
     )
-    return __has_output_feedback(rc) ? first(inp) : inp
+    input_layer = __first_reservoir_layer(rc.reservoir)
+    cell = input_layer isa ESNCell ? input_layer : getproperty(input_layer, Val(:cell))
+    return cell isa AbstractLuxLayer && has_feedback(cell) ? first(inp) : inp
 end
 
 function __reservoir_cell(rc)
@@ -145,10 +147,7 @@ function __reservoir_cell(rc)
     return getproperty(res, Val(:cell))
 end
 
-function __has_output_feedback(rc)
-    cell = __reservoir_cell(rc)
-    return cell isa AbstractLuxLayer && has_feedback(cell)
-end
+__has_output_feedback(rc) = has_feedback(__reservoir_cell(rc))
 
 function __require_output_feedback(rc)
     __has_output_feedback(rc) || throw(

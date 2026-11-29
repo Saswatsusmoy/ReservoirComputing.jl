@@ -140,6 +140,14 @@ begin
         teacher = Float32[4 5 6]
         states, _ = collectstates(model, (data, teacher), ps, st)
         @test states[1:3, :] == data
+
+        chained = ReservoirComputer(
+            ReservoirChain(ReservoirChain(model.reservoir)), _EXTEND_MODIFIER,
+            ReservoirChain(identity),
+        )
+        chain_ps, chain_st = setup(MersenneTwister(311), chained)
+        output, _ = chained((data[:, 1], teacher[:, 1]), chain_ps, chain_st)
+        @test vec(output)[1:3] == data[:, 1]
     end
 
     @testset "training and prediction consume extended features" begin
