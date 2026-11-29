@@ -132,16 +132,25 @@ function __resolve_readout_in_dims(
     return Int(readout_in_dims)
 end
 
-@inline __driving_input(rc, inp) = inp
-@inline function __driving_input(
-        rc, inp::Tuple{<:AbstractArray, <:AbstractArray}
-    )
-    return __reservoir_has_feedback(rc.reservoir) ? first(inp) : inp
+@inline function __apply_reservoir(reservoir, inp, ps, st)
+    out, new_st = apply(reservoir, inp, ps, st)
+    return out, new_st, inp
 end
 
-@inline function __reservoir_has_feedback(layer)
+@inline function __apply_reservoir(
+        reservoir, inp::Tuple{<:AbstractArray, <:AbstractArray}, ps, st
+    )
+    out, new_st, used_feedback = __apply_with_feedback(reservoir, inp, ps, st, last(inp))
+    return out, new_st, used_feedback ? first(inp) : inp
+end
+
+@inline function __apply_with_feedback(layer, inp, ps, st, feedback)
+    out, new_st = apply(layer, inp, ps, st)
     cell = layer isa ESNCell ? layer : getproperty(layer, Val(:cell))
-    return cell isa AbstractLuxLayer && has_feedback(cell)
+    # A chain can synthesize its own feedback from ordinary paired inputs.
+    used_feedback = inp isa Tuple{<:AbstractArray, <:AbstractArray} &&
+        last(inp) === feedback && cell isa AbstractLuxLayer && has_feedback(cell)
+    return out, new_st, used_feedback
 end
 
 function __reservoir_cell(rc)
@@ -182,9 +191,9 @@ function __validate_feedback_data(rc, train_data, teacher_data, context)
 end
 
 function __partial_apply(rc::AbstractReservoirComputer, inp, ps, st)
-    out, st_res = apply(rc.reservoir, inp, ps.reservoir, st.reservoir)
+    out, st_res, modifier_input = __apply_reservoir(rc.reservoir, inp, ps.reservoir, st.reservoir)
     out, st_mods = __apply_state_modifiers(
-        rc.state_modifiers, out, __driving_input(rc, inp),
+        rc.state_modifiers, out, modifier_input,
         ps.state_modifiers, st.state_modifiers
     )
     return out, (reservoir = st_res, state_modifiers = st_mods)

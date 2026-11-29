@@ -152,6 +152,16 @@ begin
             return output
         end
         @test first(outputs) == last(outputs)
+
+        synthesized = ReservoirChain(
+            pair -> (first(pair) + last(pair), Float32[sum(last(pair))]),
+            model.reservoir,
+        )
+        chained = ReservoirComputer(synthesized, _EXTEND_MODIFIER, ReservoirChain(identity))
+        chain_ps, chain_st = setup(MersenneTwister(311), chained)
+        input = (data[:, 1], data[:, 2])
+        output, _ = chained(input, chain_ps, chain_st)
+        @test first(output) === input
     end
 
     @testset "training and prediction consume extended features" begin
