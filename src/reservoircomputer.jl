@@ -132,9 +132,9 @@ function __resolve_readout_in_dims(
     return Int(readout_in_dims)
 end
 
-@inline function __apply_reservoir(reservoir, inp, ps, st)
+@inline function __apply_reservoir(reservoir, inp, ps, st, modifier_input = inp)
     out, new_st = apply(reservoir, inp, ps, st)
-    return out, new_st, inp
+    return out, new_st, modifier_input
 end
 
 @inline function __apply_reservoir(
@@ -191,8 +191,12 @@ function __validate_feedback_data(rc, train_data, teacher_data, context)
     return nothing
 end
 
-function __partial_apply(rc::AbstractReservoirComputer, inp, ps, st)
-    out, st_res, modifier_input = __apply_reservoir(rc.reservoir, inp, ps.reservoir, st.reservoir)
+function __partial_apply(rc::AbstractReservoirComputer, inp, ps, st, feedback::Bool = false)
+    out, st_res, modifier_input = if feedback
+        __apply_reservoir(rc.reservoir, inp, ps.reservoir, st.reservoir, first(inp))
+    else
+        __apply_reservoir(rc.reservoir, inp, ps.reservoir, st.reservoir)
+    end
     out, st_mods = __apply_state_modifiers(
         rc.state_modifiers, out, modifier_input,
         ps.state_modifiers, st.state_modifiers
@@ -202,7 +206,11 @@ end
 
 function (rc::AbstractReservoirComputer)(inp, ps, st)
     out, new_st = __partial_apply(rc, inp, ps, st)
-    out, st_ro = apply(rc.readout, out, ps.readout, st.readout)
+    return __apply_readout(rc, out, new_st, ps, st)
+end
+
+function __apply_readout(rc, features, new_st, ps, st)
+    out, st_ro = apply(rc.readout, features, ps.readout, st.readout)
     return out, merge(new_st, (readout = st_ro,))
 end
 
@@ -246,17 +254,19 @@ function __collectstates(
     )
 end
 
-function __harvest_states(rc, cols, like, ps, st)
+__partial_feedback_apply(rc, inp, ps, st) = __partial_apply(rc, inp, ps, st, true)
+
+function __harvest_states(rc, cols, like, ps, st, step = __partial_apply)
     newst = st
     nsteps = size(like, 2)
     x1 = first(cols)
-    current_state, partial_st = __partial_apply(rc, x1, ps, newst)
+    current_state, partial_st = step(rc, x1, ps, newst)
     state_dims = size(current_state, 1)
     states = similar(like, state_dims, nsteps)
     states[:, 1] .= current_state
     newst = merge(partial_st, (readout = newst.readout,))
     for (idx, inp) in Base.Iterators.drop(Base.enumerate(cols), 1)
-        current_state, partial_st = __partial_apply(rc, inp, ps, newst)
+        current_state, partial_st = step(rc, inp, ps, newst)
         states[:, idx] .= current_state
         newst = merge(partial_st, (readout = newst.readout,))
     end
@@ -283,7 +293,8 @@ function __collectstates(
     train_data, teacher_data = data
     __validate_feedback_data(rc, train_data, teacher_data, "collectstates")
     return __harvest_states(
-        rc, zip(eachcol(train_data), eachcol(teacher_data)), train_data, ps, st
+        rc, zip(eachcol(train_data), eachcol(teacher_data)), train_data, ps, st,
+        __partial_feedback_apply
     )
 end
 

@@ -12,18 +12,19 @@ begin
 
     __zero_knowledge(x) = zeros(eltype(x), 1)
 
-    struct _SyntheticFeedbackWrapper{C} <: AbstractLuxWrapperLayer{:cell}
+    struct _FeedbackWrapper{C, F} <: AbstractLuxWrapperLayer{:cell}
         cell::C
+        transform::F
     end
 
     _derive_feedback(pair) = (first(pair) + last(pair), Float32[sum(last(pair))])
 
-    function initialstates(rng::AbstractRNG, wrapper::_SyntheticFeedbackWrapper)
+    function initialstates(rng::AbstractRNG, wrapper::_FeedbackWrapper)
         return initialstates(rng, StatefulLayer(wrapper.cell))
     end
 
-    function (wrapper::_SyntheticFeedbackWrapper)(pair, ps, st)
-        return apply(StatefulLayer(wrapper.cell), _derive_feedback(pair), ps, st)
+    function (wrapper::_FeedbackWrapper)(pair, ps, st)
+        return apply(StatefulLayer(wrapper.cell), wrapper.transform(pair), ps, st)
     end
 
     function __check_extended_model(model; feature_slice = identity)
@@ -170,7 +171,7 @@ begin
 
         synthesized_inputs = (
             ReservoirChain(_derive_feedback, model.reservoir),
-            _SyntheticFeedbackWrapper(model.reservoir.cell),
+            _FeedbackWrapper(model.reservoir.cell, _derive_feedback),
         )
         input = (data[:, 1], data[:, 2])
         outputs = map(synthesized_inputs) do reservoir
@@ -181,6 +182,32 @@ begin
             return output
         end
         @test first(outputs) == last(outputs)
+    end
+
+    @testset "teacher feedback remains explicit for custom wrappers" begin
+        cell = ESNCell(
+            3 => 5; use_feedback = true, feedback_dims = 1,
+            init_reservoir = _EXTEND_RESERVOIR_INIT,
+        )
+        readout = LinearReadout(8 => 1; include_collect = false)
+        direct = ReservoirComputer(StatefulLayer(cell), _EXTEND_MODIFIER, readout)
+        wrapped = ReservoirComputer(_FeedbackWrapper(cell, identity), _EXTEND_MODIFIER, readout)
+        ps, st = setup(MersenneTwister(311), direct)
+        data = Float32[1 2 3; 4 5 6; 7 8 9]
+        teacher = Float32[4 5 6]
+
+        for (operation, input) in (
+                (collectstates, (data, teacher)),
+                (predict, (data, teacher)),
+                (predict, data),
+            )
+            @testset "$operation with $(typeof(input))" begin
+                expected, direct_st = operation(direct, input, ps, st)
+                actual, wrapped_st = operation(wrapped, input, ps, st)
+                @test actual == expected
+                @test wrapped_st.reservoir.carry == direct_st.reservoir.carry
+            end
+        end
     end
 
     @testset "training and prediction consume extended features" begin
