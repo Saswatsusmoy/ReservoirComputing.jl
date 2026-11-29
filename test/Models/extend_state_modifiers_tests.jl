@@ -1,7 +1,8 @@
 # Context-aware `Extend` state-modifier regression tests.
 begin
-    using LuxCore: apply, setup
-    using Random: MersenneTwister
+    using LuxCore: AbstractLuxWrapperLayer, apply, setup
+    import LuxCore: initialstates
+    using Random: AbstractRNG, MersenneTwister
     using ReservoirComputing
     using Test
 
@@ -10,6 +11,20 @@ begin
     const _EXTEND_RESERVOIR_INIT = rand_sparse(; sparsity = 1.0)
 
     __zero_knowledge(x) = zeros(eltype(x), 1)
+
+    struct _SyntheticFeedbackWrapper{C} <: AbstractLuxWrapperLayer{:cell}
+        cell::C
+    end
+
+    _derive_feedback(pair) = (first(pair) + last(pair), Float32[sum(last(pair))])
+
+    function initialstates(rng::AbstractRNG, wrapper::_SyntheticFeedbackWrapper)
+        return initialstates(rng, StatefulLayer(wrapper.cell))
+    end
+
+    function (wrapper::_SyntheticFeedbackWrapper)(pair, ps, st)
+        return apply(StatefulLayer(wrapper.cell), _derive_feedback(pair), ps, st)
+    end
 
     function __check_extended_model(model; feature_slice = identity)
         ps, st = setup(MersenneTwister(311), model)
@@ -153,15 +168,19 @@ begin
         end
         @test first(outputs) == last(outputs)
 
-        synthesized = ReservoirChain(
-            pair -> (first(pair) + last(pair), Float32[sum(last(pair))]),
-            model.reservoir,
+        synthesized_inputs = (
+            ReservoirChain(_derive_feedback, model.reservoir),
+            _SyntheticFeedbackWrapper(model.reservoir.cell),
         )
-        chained = ReservoirComputer(synthesized, _EXTEND_MODIFIER, ReservoirChain(identity))
-        chain_ps, chain_st = setup(MersenneTwister(311), chained)
         input = (data[:, 1], data[:, 2])
-        output, _ = chained(input, chain_ps, chain_st)
-        @test first(output) === input
+        outputs = map(synthesized_inputs) do reservoir
+            composed = ReservoirComputer(reservoir, _EXTEND_MODIFIER, ReservoirChain(identity))
+            composed_ps, composed_st = setup(MersenneTwister(311), composed)
+            output, _ = composed(input, composed_ps, composed_st)
+            @test first(output) === input
+            return output
+        end
+        @test first(outputs) == last(outputs)
     end
 
     @testset "training and prediction consume extended features" begin

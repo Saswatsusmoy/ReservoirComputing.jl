@@ -146,10 +146,11 @@ end
 
 @inline function __apply_with_feedback(layer, inp, ps, st, feedback)
     out, new_st = apply(layer, inp, ps, st)
-    cell = layer isa ESNCell ? layer : getproperty(layer, Val(:cell))
-    # A chain can synthesize its own feedback from ordinary paired inputs.
+    cell = layer isa StatefulLayer ? layer.cell : layer
+    # A custom wrapper can derive feedback before invoking its cell.
     used_feedback = inp isa Tuple{<:AbstractArray, <:AbstractArray} &&
-        last(inp) === feedback && cell isa AbstractLuxLayer && has_feedback(cell)
+        last(inp) === feedback && (layer isa StatefulLayer || layer isa ESNCell) &&
+        has_feedback(cell)
     return out, new_st, used_feedback
 end
 
