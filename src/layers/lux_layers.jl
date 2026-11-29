@@ -164,10 +164,8 @@ end
 
 (c::ReservoirChain)(x, ps, st::NamedTuple) = applychain(c.layers, x, ps, st)
 
-@inline __first_reservoir_layer(layer) = layer
-
-@inline function __first_reservoir_layer(chain::ReservoirChain)
-    return isempty(chain.layers) ? chain : __first_reservoir_layer(first(chain.layers))
+@inline function __reservoir_has_feedback(chain::ReservoirChain)
+    return any(__reservoir_has_feedback, chain.layers)
 end
 
 @generated function applychain(

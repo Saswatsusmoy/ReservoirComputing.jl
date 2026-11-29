@@ -141,13 +141,17 @@ begin
         states, _ = collectstates(model, (data, teacher), ps, st)
         @test states[1:3, :] == data
 
-        chained = ReservoirComputer(
-            ReservoirChain(ReservoirChain(model.reservoir)), _EXTEND_MODIFIER,
-            ReservoirChain(identity),
-        )
-        chain_ps, chain_st = setup(MersenneTwister(311), chained)
-        output, _ = chained((data[:, 1], teacher[:, 1]), chain_ps, chain_st)
-        @test vec(output)[1:3] == data[:, 1]
+        outputs = map(((model.reservoir,), (identity, model.reservoir))) do layers
+            chained = ReservoirComputer(
+                ReservoirChain(ReservoirChain(layers...)), _EXTEND_MODIFIER,
+                ReservoirChain(identity),
+            )
+            chain_ps, chain_st = setup(MersenneTwister(311), chained)
+            output, _ = chained((data[:, 1], teacher[:, 1]), chain_ps, chain_st)
+            @test vec(output)[1:3] == data[:, 1]
+            return output
+        end
+        @test first(outputs) == last(outputs)
     end
 
     @testset "training and prediction consume extended features" begin
