@@ -185,6 +185,13 @@ function __zero_feedback(data::AbstractMatrix, fb_dims::Integer)
     return y0
 end
 
+__apply_feedback_model(rc, inp, ps, st) = apply(rc, inp, ps, st)
+
+function __apply_feedback_model(rc::ReservoirComputer, inp, ps, st)
+    out, new_st = __partial_feedback_apply(rc, inp, ps, st)
+    return __apply_readout(rc, out, new_st, ps, st)
+end
+
 function __feedback_predict(rc, data, ps, st, teacher)
     __require_nonempty_data(data, "predict")
     n_samples = size(data, 2)
@@ -196,14 +203,14 @@ function __feedback_predict(rc, data, ps, st, teacher)
         teacher[:, 1]
     end
 
-    first_output, st = apply(rc, (data[:, 1], y_fb), ps, st)
+    first_output, st = __apply_feedback_model(rc, (data[:, 1], y_fb), ps, st)
     __require_closed_loop_dimension(first_output, fb_dims, 1)
     outputs = similar(first_output, size(first_output, 1), n_samples)
     outputs[:, 1] .= first_output
 
     for t in 2:n_samples
         y_fb = teacher === nothing ? outputs[:, t - 1] : teacher[:, t]
-        current_output, st = apply(rc, (data[:, t], y_fb), ps, st)
+        current_output, st = __apply_feedback_model(rc, (data[:, t], y_fb), ps, st)
         __require_closed_loop_dimension(current_output, fb_dims, t)
         outputs[:, t] .= current_output
     end

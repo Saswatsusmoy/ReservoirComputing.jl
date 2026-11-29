@@ -164,26 +164,48 @@ end
 
 (c::ReservoirChain)(x, ps, st::NamedTuple) = applychain(c.layers, x, ps, st)
 
+@inline function __apply_with_feedback(chain::ReservoirChain, inp, ps, st, feedback)
+    return applychain(chain.layers, inp, ps, st, feedback)
+end
+
 @generated function applychain(
-        layers::NamedTuple{fields}, x, ps, st::NamedTuple{fields}
+        layers::NamedTuple{fields}, x, ps, st::NamedTuple{fields}, feedback = nothing
     ) where {fields}
     @assert isa(fields, NTuple{<:Any, Symbol})
     N = length(fields)
     x_symbols = vcat([:x], [gensym() for _ in 1:N])
     st_symbols = [gensym() for _ in 1:N]
+    used_symbols = [gensym() for _ in 1:N]
     calls = [
-        :(
-            (
-                $(x_symbols[i + 1]),
-                $(st_symbols[i]),
-            ) = @inline apply(
-                layers.$(fields[i]), $(x_symbols[i]), ps.$(fields[i]), st.$(fields[i])
+        if feedback === Nothing
+            :(
+                (
+                    $(x_symbols[i + 1]),
+                    $(st_symbols[i]),
+                ) = @inline apply(
+                    layers.$(fields[i]), $(x_symbols[i]), ps.$(fields[i]), st.$(fields[i])
+                )
             )
-        )
+        else
+            :(
+                (
+                    $(x_symbols[i + 1]),
+                    $(st_symbols[i]),
+                    $(used_symbols[i]),
+                ) = @inline __apply_with_feedback(
+                    layers.$(fields[i]), $(x_symbols[i]), ps.$(fields[i]), st.$(fields[i]),
+                    feedback
+                )
+            )
+        end
             for i in 1:N
     ]
     push!(calls, :(st = NamedTuple{$fields}((($(Tuple(st_symbols)...),)))))
-    push!(calls, :(return $(x_symbols[N + 1]), st))
+    if feedback === Nothing
+        push!(calls, :(return $(x_symbols[N + 1]), st))
+    else
+        push!(calls, :(return $(x_symbols[N + 1]), st, any(($(used_symbols...),))))
+    end
     return Expr(:block, calls...)
 end
 

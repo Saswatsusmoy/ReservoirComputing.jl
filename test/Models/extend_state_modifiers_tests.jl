@@ -1,7 +1,8 @@
 # Context-aware `Extend` state-modifier regression tests.
 begin
-    using LuxCore: apply, setup
-    using Random: MersenneTwister
+    using LuxCore: AbstractLuxWrapperLayer, apply, setup
+    import LuxCore: initialstates
+    using Random: AbstractRNG, MersenneTwister
     using ReservoirComputing
     using Test
 
@@ -10,6 +11,21 @@ begin
     const _EXTEND_RESERVOIR_INIT = rand_sparse(; sparsity = 1.0)
 
     __zero_knowledge(x) = zeros(eltype(x), 1)
+
+    struct _FeedbackWrapper{C, F} <: AbstractLuxWrapperLayer{:cell}
+        cell::C
+        transform::F
+    end
+
+    _derive_feedback(pair) = (first(pair) + last(pair), Float32[sum(last(pair))])
+
+    function initialstates(rng::AbstractRNG, wrapper::_FeedbackWrapper)
+        return initialstates(rng, StatefulLayer(wrapper.cell))
+    end
+
+    function (wrapper::_FeedbackWrapper)(pair, ps, st)
+        return apply(StatefulLayer(wrapper.cell), wrapper.transform(pair), ps, st)
+    end
 
     function __check_extended_model(model; feature_slice = identity)
         ps, st = setup(MersenneTwister(311), model)
@@ -128,6 +144,70 @@ begin
         data = Float32[1 2 3; 4 5 6; 7 8 9]
         states, _ = collectstates(model, data, ps, st)
         @test states[1:3, :] == data
+    end
+
+    @testset "output feedback supplies the driving input to Extend" begin
+        model = ESN(
+            3, 5, 1; use_feedback = true, init_reservoir = _EXTEND_RESERVOIR_INIT,
+            state_modifiers = (_EXTEND_MODIFIER,)
+        )
+        ps, st = setup(MersenneTwister(311), model)
+        data = Float32[1 2 3; 4 5 6; 7 8 9]
+        teacher = Float32[4 5 6]
+        states, _ = collectstates(model, (data, teacher), ps, st)
+        @test states[1:3, :] == data
+
+        outputs = map(((model.reservoir,), (identity, model.reservoir))) do layers
+            chained = ReservoirComputer(
+                ReservoirChain(ReservoirChain(layers...)), _EXTEND_MODIFIER,
+                ReservoirChain(identity),
+            )
+            chain_ps, chain_st = setup(MersenneTwister(311), chained)
+            output, _ = chained((data[:, 1], teacher[:, 1]), chain_ps, chain_st)
+            @test vec(output)[1:3] == data[:, 1]
+            return output
+        end
+        @test first(outputs) == last(outputs)
+
+        synthesized_inputs = (
+            ReservoirChain(_derive_feedback, model.reservoir),
+            _FeedbackWrapper(model.reservoir.cell, _derive_feedback),
+        )
+        input = (data[:, 1], data[:, 2])
+        outputs = map(synthesized_inputs) do reservoir
+            composed = ReservoirComputer(reservoir, _EXTEND_MODIFIER, ReservoirChain(identity))
+            composed_ps, composed_st = setup(MersenneTwister(311), composed)
+            output, _ = composed(input, composed_ps, composed_st)
+            @test first(output) === input
+            return output
+        end
+        @test first(outputs) == last(outputs)
+    end
+
+    @testset "teacher feedback remains explicit for custom wrappers" begin
+        cell = ESNCell(
+            3 => 5; use_feedback = true, feedback_dims = 1,
+            init_reservoir = _EXTEND_RESERVOIR_INIT,
+        )
+        readout = LinearReadout(8 => 1; include_collect = false)
+        direct = ReservoirComputer(StatefulLayer(cell), _EXTEND_MODIFIER, readout)
+        wrapped = ReservoirComputer(_FeedbackWrapper(cell, identity), _EXTEND_MODIFIER, readout)
+        ps, st = setup(MersenneTwister(311), direct)
+        data = Float32[1 2 3; 4 5 6; 7 8 9]
+        teacher = Float32[4 5 6]
+
+        for (operation, input) in (
+                (collectstates, (data, teacher)),
+                (predict, (data, teacher)),
+                (predict, data),
+            )
+            @testset "$operation with $(typeof(input))" begin
+                expected, direct_st = operation(direct, input, ps, st)
+                actual, wrapped_st = operation(wrapped, input, ps, st)
+                @test actual == expected
+                @test wrapped_st.reservoir.carry == direct_st.reservoir.carry
+            end
+        end
     end
 
     @testset "training and prediction consume extended features" begin
