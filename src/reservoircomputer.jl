@@ -132,11 +132,11 @@ function __resolve_readout_in_dims(
     return Int(readout_in_dims)
 end
 
-@inline __driving_input(inp::AbstractArray) = inp
+@inline __driving_input(rc, inp) = inp
 @inline function __driving_input(
-        (inp, _)::Tuple{<:AbstractArray, <:AbstractArray}
+        rc, inp::Tuple{<:AbstractArray, <:AbstractArray}
     )
-    return inp
+    return __has_output_feedback(rc) ? first(inp) : inp
 end
 
 function __reservoir_cell(rc)
@@ -145,7 +145,10 @@ function __reservoir_cell(rc)
     return getproperty(res, Val(:cell))
 end
 
-__has_output_feedback(rc) = has_feedback(__reservoir_cell(rc))
+function __has_output_feedback(rc)
+    cell = __reservoir_cell(rc)
+    return cell isa AbstractLuxLayer && has_feedback(cell)
+end
 
 function __require_output_feedback(rc)
     __has_output_feedback(rc) || throw(
@@ -179,7 +182,7 @@ end
 function __partial_apply(rc::AbstractReservoirComputer, inp, ps, st)
     out, st_res = apply(rc.reservoir, inp, ps.reservoir, st.reservoir)
     out, st_mods = __apply_state_modifiers(
-        rc.state_modifiers, out, __driving_input(inp),
+        rc.state_modifiers, out, __driving_input(rc, inp),
         ps.state_modifiers, st.state_modifiers
     )
     return out, (reservoir = st_res, state_modifiers = st_mods)

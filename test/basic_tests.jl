@@ -109,6 +109,23 @@ begin
         end
     end
 
+    @testset "ReservoirComputer preserves generic inputs" begin
+        reservoir = ReservoirChain(_ -> Float32[3])
+        model = ReservoirComputer(reservoir, Extend(Collect()), ReservoirChain(identity))
+        ps, st = setup(MersenneTwister(42), model)
+
+        @testset "scalar input" begin
+            output, _ = model(2.0f0, ps, st)
+            @test output == Float32[2, 3]
+        end
+
+        @testset "pair of arrays" begin
+            input = (Float32[2], Float32[7])
+            output, _ = model(input, ps, st)
+            @test output == [input, 3.0f0]
+        end
+    end
+
     @testset "Collect & collectstates" begin
         rng = MersenneTwister(0)
 

@@ -130,6 +130,18 @@ begin
         @test states[1:3, :] == data
     end
 
+    @testset "output feedback supplies the driving input to Extend" begin
+        model = ESN(
+            3, 5, 1; use_feedback = true, init_reservoir = _EXTEND_RESERVOIR_INIT,
+            state_modifiers = (_EXTEND_MODIFIER,)
+        )
+        ps, st = setup(MersenneTwister(311), model)
+        data = Float32[1 2 3; 4 5 6; 7 8 9]
+        teacher = Float32[4 5 6]
+        states, _ = collectstates(model, (data, teacher), ps, st)
+        @test states[1:3, :] == data
+    end
+
     @testset "training and prediction consume extended features" begin
         model = ESN(
             2, 4, 2;
